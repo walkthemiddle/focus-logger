@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Focus Logger</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#0f766e">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Focus">
+<style>
+  :root {
+    --bg: #eef1f4; --panel: #ffffff; --ink: #14202b; --muted: #637083; --line: #dde3ea;
+    --good: #0f766e; --need: #4455c7; --bad: #be123c;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0f1720; --panel: #17222e; --ink: #e8eef4; --muted: #8fa0b2; --line: #263545;
+            --good: #2dd4bf; --need: #8b9cff; --bad: #fb7185; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font-family: "Avenir Next", "Segoe UI", system-ui, sans-serif; line-height: 1.4; }
+  .app { max-width: 620px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 1.3rem; margin: 0 0 18px; font-weight: 600; }
+  h2 { font-size: 1rem; margin: 0 0 10px; font-weight: 600; }
+
+  /* The clock: the one big thing on the page */
+  .now { text-align: center; padding: 26px 12px 22px; }
+  .now .what { color: var(--muted); font-size: 1rem; }
+  .now .clock { font-size: clamp(3.2rem, 15vw, 5.2rem); font-weight: 700; letter-spacing: -.02em;
+                font-variant-numeric: tabular-nums; line-height: 1.1; margin: 4px 0 12px; }
+  .now.productive .clock { color: var(--good); }
+  .now.necessary  .clock { color: var(--need); }
+  .now.distraction .clock { color: var(--bad); }
+  .stop { border: 1px solid var(--line); background: transparent; color: var(--muted);
+          padding: 8px 22px; border-radius: 999px; font-size: .9rem; cursor: pointer; }
+  .stop:hover { color: var(--ink); border-color: var(--muted); }
+
+  /* Buttons */
+  .group { margin: 18px 0 6px; font-size: .9rem; color: var(--muted); }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; }
+  .act { flex: 1 1 130px; padding: 15px 10px; border-radius: 12px; border: 2px solid var(--line);
+         background: var(--panel); color: var(--ink); font-size: 1rem; font-weight: 600; cursor: pointer; }
+  .act:active { transform: scale(.97); }
+  .act:focus-visible, .stop:focus-visible, .foot button:focus-visible { outline: 3px solid var(--need); outline-offset: 2px; }
+  .act.productive { border-color: var(--good); } .act.necessary { border-color: var(--need); }
+  .act.distraction { border-color: var(--bad); }
+  .act.productive.on  { background: var(--good); color: #fff; }
+  .act.necessary.on   { background: var(--need); color: #fff; }
+  .act.distraction.on { background: var(--bad);  color: #fff; }
+  @media (prefers-color-scheme: dark) { .act.on { color: #0f1720 !important; } }
+
+  /* Summary */
+  .panel { background: var(--panel); border-radius: 16px; padding: 18px; margin-top: 26px; }
+  .sums { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+  .sums div { flex: 1; }
+  .sums b { display: block; font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+  .sums span { font-size: .85rem; color: var(--muted); }
+  .bar { display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: var(--line); }
+  .bar i { display: block; height: 100%; }
+  .li { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: .95rem; }
+  .li:last-child { border-bottom: 0; }
+  .li em { font-style: normal; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 8px; }
+  .list { margin-top: 12px; }
+  input[type=date] { width: 100%; padding: 10px; font-size: 1rem; border-radius: 10px; margin-bottom: 14px;
+                     border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+
+  .foot { margin-top: 22px; text-align: center; }
+  .foot button { background: none; border: 1px solid var(--line); color: var(--bad); padding: 10px 22px;
+                 border-radius: 10px; font-size: .95rem; cursor: pointer; }
+</style>
+</head>
+<body>
+<div class="app">
+  <h1>Focus Logger</h1>
+
+  <div class="now" id="nowBox">
+    <div class="what" id="what">Pick an activity to start the timer</div>
+    <div class="clock" id="clock">0:00:00</div>
+    <button class="stop" id="stopBtn">Stop timer</button>
+  </div>
+
+  <div id="buttons"></div>
+
+  <div class="panel">
+    <h2>Totals for</h2>
+    <input type="date" id="pick" aria-label="Choose a date">
+    <div id="day"></div>
+  </div>
+
+  <div class="foot"><button id="resetBtn">Reset all data</button></div>
+</div>
+
+<script>
+  // To add an activity, add its name to one of the lists below.
+  const GROUPS = [
+    { id: 'productive',  label: 'Productive',  color: 'var(--good)', items: ['English Speaking', 'English Writing', 'Physics', 'Walking Meditation'] },
+    { id: 'necessary',   label: 'Necessary',   color: 'var(--need)', items: ['Daily Needs', 'Sleeping'] },
+    { id: 'distraction', label: 'Distraction', color: 'var(--bad)',  items: ['Distraction'] }
+  ];
+  const ALL = [], GROUP_OF = {};
+  GROUPS.forEach(g => g.items.forEach(n => { ALL.push(n); GROUP_OF[n] = g; }));
+
+  let days = {};          // { '2026-12-09': { 'Physics': seconds, ... } }
+  let current = null;     // name of running activity
+  let startTime = null;   // when it started (ms)
+
+  const pad = n => (n < 10 ? '0' : '') + n;
+  const dateKey = ms => { const d = new Date(ms); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
+  const emptyDay = () => Object.fromEntries(ALL.map(n => [n, 0]));
+  const hms = s => Math.floor(s / 3600) + 'h ' + pad(Math.floor(s % 3600 / 60)) + 'm ' + pad(Math.floor(s % 60)) + 's';
+  const clockText = s => Math.floor(s / 3600) + ':' + pad(Math.floor(s % 3600 / 60)) + ':' + pad(Math.floor(s % 60));
+
+  // Add time to a day, cutting it at midnight so each day gets its own share
+  function addInto(store, name, from, to) {
+    while (from < to) {
+      const d = new Date(from);
+      const midnight = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
+      const end = Math.min(to, midnight), key = dateKey(from);
+      if (!store[key]) store[key] = emptyDay();
+      store[key][name] = (store[key][name] || 0) + (end - from) / 1000;
+      from = end;
+    }
+  }
+
+  function save() {
+    try { localStorage.setItem('focusLoggerV2', JSON.stringify({ days, currentActivity: current, startTime })); }
+    catch (e) { console.log('Could not save:', e); }
+  }
+  function load() {
+    try {
+      const s = JSON.parse(localStorage.getItem('focusLoggerV2'));
+      if (s) { days = s.days || {}; current = s.currentActivity; startTime = s.startTime; }
+      // Carry over time saved under the old name "Walking"
+      for (const k in days) {
+        if (typeof days[k]['Walking'] === 'number') {
+          days[k]['Walking Meditation'] = (days[k]['Walking Meditation'] || 0) + days[k]['Walking'];
+          delete days[k]['Walking'];
+        }
+      }
+      if (current === 'Walking') current = 'Walking Meditation';
+      if (!ALL.includes(current)) { current = null; startTime = null; }
+    } catch (e) { console.log('Could not load:', e); }
+  }
+
+  function start(name) {
+    const now = Date.now();
+    if (current) addInto(days, current, startTime, now);
+    current = name; startTime = now;
+    save(); render();
+  }
+  function stop() {
+    if (current) addInto(days, current, startTime, Date.now());
+    current = null; startTime = null;
+    save(); render();
+  }
+  function resetAll() {
+    if (!confirm('Erase all saved time? This cannot be undone.')) return;
+    days = {}; current = null; startTime = null;
+    save(); render();
+  }
+
+  function buildButtons() {
+    const box = document.getElementById('buttons');
+    GROUPS.forEach(g => {
+      box.insertAdjacentHTML('beforeend', '<div class="group">' + g.label + '</div>');
+      const row = document.createElement('div'); row.className = 'row';
+      g.items.forEach(n => {
+        const b = document.createElement('button');
+        b.className = 'act ' + g.id; b.textContent = n; b.dataset.name = n;
+        b.addEventListener('click', () => start(n));
+        row.appendChild(b);
+      });
+      box.appendChild(row);
+    });
+  }
+
+  function dayHTML(day) {
+    const sums = GROUPS.map(g => g.items.reduce((t, n) => t + (day[n] || 0), 0));
+    const total = sums.reduce((a, b) => a + b, 0);
+    let h = '<div class="sums">' + GROUPS.map((g, i) =>
+      '<div><b style="color:' + g.color + '">' + hms(sums[i]) + '</b><span>' + g.label + '</span></div>').join('') + '</div>';
+    h += '<div class="bar">' + GROUPS.map((g, i) =>
+      '<i style="background:' + g.color + ';width:' + (total ? sums[i] / total * 100 : 0) + '%"></i>').join('') + '</div>';
+    h += '<div class="list">' + ALL.map(n =>
+      '<div class="li"><span><span class="dot" style="background:' + GROUP_OF[n].color + '"></span>' + n +
+      '</span><em>' + hms(day[n] || 0) + '</em></div>').join('') + '</div>';
+    return h;
+  }
+
+  function render() {
+    const now = Date.now();
+    const view = JSON.parse(JSON.stringify(days));
+    if (current) addInto(view, current, startTime, now);   // running time, for display only
+
+    const box = document.getElementById('nowBox');
+    box.className = 'now' + (current ? ' ' + GROUP_OF[current].id : '');
+    document.getElementById('what').textContent = current || 'Pick an activity to start the timer';
+    document.getElementById('clock').textContent = current ? clockText((now - startTime) / 1000) : '0:00:00';
+    document.getElementById('stopBtn').style.visibility = current ? 'visible' : 'hidden';
+
+    document.querySelectorAll('.act').forEach(b => b.classList.toggle('on', b.dataset.name === current));
+    document.getElementById('day').innerHTML = dayHTML(view[document.getElementById('pick').value] || emptyDay());
+  }
+
+  buildButtons();
+  document.getElementById('pick').value = dateKey(Date.now());
+  document.getElementById('pick').addEventListener('change', render);
+  document.getElementById('stopBtn').addEventListener('click', stop);
+  document.getElementById('resetBtn').addEventListener('click', resetAll);
+  load(); render();
+  setInterval(render, 1000);
+
+  // Work offline and ask the browser not to delete saved data
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(e => console.log('SW:', e));
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+</script>
+</body>
+</html>
