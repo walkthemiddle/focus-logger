@@ -1,4 +1,4 @@
-const CACHE = 'focus-logger-v2';
+const CACHE = 'focus-logger-v5';
 const FILES = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
