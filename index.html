@@ -69,6 +69,16 @@
   input[type=date] { width: 100%; padding: 10px; font-size: 1rem; border-radius: 10px; margin-bottom: 14px;
                      border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
 
+  .backup { margin-top: 22px; }
+  .backup .btns { display: flex; flex-wrap: wrap; gap: 8px; }
+  .backup button, .backup .apply { flex: 1 1 120px; background: var(--panel); border: 1px solid var(--line); color: var(--ink);
+                   padding: 11px 10px; border-radius: 10px; font-size: .95rem; cursor: pointer; }
+  .backup button:focus-visible { outline: 3px solid var(--need); outline-offset: 2px; }
+  #restoreBox { display: none; margin-top: 12px; background: var(--panel); border-radius: 12px; padding: 14px; }
+  #restoreBox textarea { width: 100%; height: 90px; margin: 8px 0; padding: 8px; border-radius: 8px;
+                         border: 1px solid var(--line); background: var(--bg); color: var(--ink); font-size: .85rem; }
+  #restoreBox p { margin: 0 0 6px; font-size: .9rem; color: var(--muted); }
+  #msg { margin-top: 10px; font-size: .9rem; min-height: 1.2em; color: var(--good); }
   .foot { margin-top: 22px; text-align: center; }
   .foot button { background: none; border: 1px solid var(--line); color: var(--bad); padding: 10px 22px;
                  border-radius: 10px; font-size: .95rem; cursor: pointer; }
@@ -90,6 +100,22 @@
     <h2>Totals for</h2>
     <input type="date" id="pick" aria-label="Choose a date">
     <div id="day"></div>
+  </div>
+
+  <div class="backup">
+    <h2>Backup</h2>
+    <div class="btns">
+      <button id="saveBtn">Save backup file</button>
+      <button id="copyBtn">Copy backup text</button>
+      <button id="restoreBtn">Restore backup</button>
+    </div>
+    <div id="restoreBox">
+      <p>Choose a backup file, or paste the backup text below.</p>
+      <input type="file" id="fileIn" accept=".json,application/json,text/plain">
+      <textarea id="textIn" placeholder="Paste backup text here"></textarea>
+      <button class="apply" id="applyBtn">Restore from pasted text</button>
+    </div>
+    <div id="msg" role="status"></div>
   </div>
 
   <div class="foot"><button id="resetBtn">Reset all data</button></div>
@@ -135,16 +161,67 @@
     try {
       const s = JSON.parse(localStorage.getItem('focusLoggerV2'));
       if (s) { days = s.days || {}; current = s.currentActivity; startTime = s.startTime; }
-      // Carry over time saved under the old name "Walking"
-      for (const k in days) {
-        if (typeof days[k]['Walking'] === 'number') {
-          days[k]['Walking Meditation'] = (days[k]['Walking Meditation'] || 0) + days[k]['Walking'];
-          delete days[k]['Walking'];
-        }
-      }
+      normalize();
       if (current === 'Walking') current = 'Walking Meditation';
       if (!ALL.includes(current)) { current = null; startTime = null; }
     } catch (e) { console.log('Could not load:', e); }
+  }
+
+  // Make sure every day has a number for every activity (also carries over the old name "Walking")
+  function normalize() {
+    for (const k in days) {
+      if (typeof days[k]['Walking'] === 'number') {
+        days[k]['Walking Meditation'] = (days[k]['Walking Meditation'] || 0) + days[k]['Walking'];
+        delete days[k]['Walking'];
+      }
+      ALL.forEach(n => { if (typeof days[k][n] !== 'number') days[k][n] = 0; });
+    }
+  }
+
+  // ---------- Backup ----------
+  function say(t, bad) {
+    const m = document.getElementById('msg');
+    m.textContent = t; m.style.color = bad ? 'var(--bad)' : 'var(--good)';
+  }
+  function backupText() {
+    const view = JSON.parse(JSON.stringify(days));
+    if (current) addInto(view, current, startTime, Date.now());
+    return JSON.stringify({ app: 'focus-logger', saved: new Date().toISOString(), days: view });
+  }
+  function saveFile() {
+    try {
+      const blob = new Blob([backupText()], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'focus-logger-backup-' + dateKey(Date.now()) + '.json';
+      document.body.appendChild(a); a.click(); a.remove();
+      say('Backup file saved. Check your Downloads folder. If nothing downloaded, use Copy backup text.');
+    } catch (e) { say('Could not save a file. Use Copy backup text instead.', true); }
+  }
+  function copyText() {
+    const t = backupText();
+    const done = () => say('Backup copied. Paste it into a note or message to yourself.');
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(t).then(done).catch(() => fallbackCopy(t, done));
+    } else fallbackCopy(t, done);
+  }
+  function fallbackCopy(t, done) {
+    const ta = document.createElement('textarea'); ta.value = t; document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); done(); } catch (e) { say('Copy failed. Use Save backup file.', true); }
+    ta.remove();
+  }
+  function restoreFrom(text) {
+    let data;
+    try { data = JSON.parse(text); } catch (e) { say('That is not a valid backup.', true); return; }
+    if (!data || typeof data.days !== 'object' || data.days === null) { say('That is not a Focus Logger backup.', true); return; }
+    const n = Object.keys(data.days).length;
+    if (!confirm('Replace all current data with this backup (' + n + ' days)? Current data will be lost.')) return;
+    // Stop the running timer first so no time is lost or counted twice
+    if (current) { addInto(days, current, startTime, Date.now()); current = null; startTime = null; }
+    days = data.days; normalize(); save(); render();
+    say('Backup restored: ' + n + ' days.');
+    document.getElementById('restoreBox').style.display = 'none';
   }
 
   function start(name) {
@@ -212,6 +289,18 @@
   document.getElementById('pick').addEventListener('change', render);
   document.getElementById('stopBtn').addEventListener('click', stop);
   document.getElementById('resetBtn').addEventListener('click', resetAll);
+  document.getElementById('saveBtn').addEventListener('click', saveFile);
+  document.getElementById('copyBtn').addEventListener('click', copyText);
+  document.getElementById('restoreBtn').addEventListener('click', () => {
+    const b = document.getElementById('restoreBox');
+    b.style.display = b.style.display === 'block' ? 'none' : 'block';
+  });
+  document.getElementById('applyBtn').addEventListener('click', () => restoreFrom(document.getElementById('textIn').value));
+  document.getElementById('fileIn').addEventListener('change', e => {
+    const f = e.target.files[0]; if (!f) return;
+    const r = new FileReader(); r.onload = () => restoreFrom(r.result);
+    r.onerror = () => say('Could not read that file.', true); r.readAsText(f); e.target.value = '';
+  });
   load(); render();
   setInterval(render, 1000);
 
